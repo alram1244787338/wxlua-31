@@ -36,6 +36,7 @@
 
 #include "wxlua/debugger/wxldserv.h"
 #include "wxlua/debugger/wxldtarg.h"
+#include "wxlua/debugger/wxldebuggeeaddr.h"
 #include "wxlua/debug/wxlstack.h"
 
 #ifndef wxICON_NONE
@@ -201,31 +202,31 @@ bool wxLuaEditorApp::OnInit()
                 // Note: wxLuaDebuggerServer::StartClient() runs
                 //       wxExecute(m_programName -d[host]:[port], ...)
 
-                wxString serverName(debugString.BeforeFirst(wxT(':')));
+                std::string serverName;
+                int portNumber = 0;
+                wxLuaDebuggeeAddrResult addrResult =
+                    wxLuaParseDebuggeeAddress((const char*)debugString.mb_str(wxConvUTF8),
+                                              serverName, portNumber);
 
-                if (serverName.IsEmpty())
+                if (addrResult == wxLUA_DEBUGGEE_ADDR_OK)
                 {
-                    DisplayMessage(_("The wxLua debugger server host name is empty : wxLua -d[host]:[port]\n"), true);
+                    m_wxlState = wxLuaState(this, ID_WXLUASTATE_DEBUG);
+                    if (!m_wxlState.Ok())
+                        return false;
+
+                    m_pDebugTarget = new wxLuaDebugTarget(m_wxlState,
+                                            wxString::FromUTF8(serverName.c_str()),
+                                            portNumber);
+                    bool ok = m_pDebugTarget->Run();
+                    return ok;
                 }
                 else
                 {
-                    long portNumber = 0;
-                    if (debugString.AfterFirst(wxT(':')).ToLong(&portNumber))
-                    {
-                        m_wxlState = wxLuaState(this, ID_WXLUASTATE_DEBUG);
-                        if (!m_wxlState.Ok())
-                            return false;
-
-                        m_pDebugTarget = new wxLuaDebugTarget(m_wxlState, serverName, (int)portNumber);
-                        if (m_pDebugTarget != NULL)
-                        {
-                            bool ok =  m_pDebugTarget->Run();
-                            return ok;
-                        }
-                        else
-                            DisplayMessage(_("The wxLua debug target cannot start.\n"), true);
-                    }
+                    DisplayMessage(wxGetTranslation(wxString::FromUTF8(
+                                       wxLuaDebuggeeAddrErrorMessage(addrResult))) + wxT("\n"),
+                                   true);
                 }
+
                 return false;
             }
 

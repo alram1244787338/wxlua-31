@@ -28,6 +28,7 @@
 
 #include "wxlua/wxlua.h"
 #include "wxlua/debugger/wxldserv.h"
+#include "wxlua/debugger/wxldebuggeeaddr.h"
 #include "wxlua.h"
 #include "editor.h"
 
@@ -247,29 +248,26 @@ bool wxLuaStandaloneApp::OnInit()
                 // Note: wxLuaDebuggerServer::StartClient() runs
                 //       wxExecute(m_programName -d[host]:[port], ...)
 
-                wxString serverName(debugString.BeforeFirst(wxT(':')));
+                std::string serverName;
+                int portNumber = 0;
+                wxLuaDebuggeeAddrResult addrResult =
+                    wxLuaParseDebuggeeAddress((const char*)debugString.mb_str(wxConvUTF8),
+                                              serverName, portNumber);
 
-                if (serverName.IsEmpty())
+                if (addrResult == wxLUA_DEBUGGEE_ADDR_OK)
                 {
-                    DisplayMessage(_("The wxLua debugger server host name is empty : wxLua -d[host]:[port]\n"), true);
+                    m_wxlDebugTarget = new wxLuaDebugTarget(m_wxlState,
+                                            wxString::FromUTF8(serverName.c_str()),
+                                            portNumber);
+                    bool ok = m_wxlDebugTarget->Run();
+                    //wxSafeShowMessage(wxT("Target"), wxString::Format(wxT("PID %ld TIME %s ok %d"), (long)wxGetProcessId(), wxT(__TIME__), int(ok)));
+                    return ok;
                 }
                 else
                 {
-                    long portNumber = 0;
-                    if (debugString.AfterFirst(wxT(':')).ToLong(&portNumber))
-                    {
-                        m_wxlDebugTarget = new wxLuaDebugTarget(m_wxlState, serverName, (int)portNumber);
-                        if (m_wxlDebugTarget != NULL)
-                        {
-                            bool ok = m_wxlDebugTarget->Run();
-                            //wxSafeShowMessage(wxT("Target"), wxString::Format(wxT("PID %ld TIME %s ok %d"), (long)wxGetProcessId(), wxT(__TIME__), int(ok)));
-                            return ok;
-                        }
-                        else
-                            DisplayMessage(_("The wxLua debug target cannot start.\n"), true);
-                    }
-                    else
-                        DisplayMessage(_("The wxLua debugger server port is not a number : wxLua -d[host]:[port]\n"), true);
+                    DisplayMessage(wxGetTranslation(wxString::FromUTF8(
+                                       wxLuaDebuggeeAddrErrorMessage(addrResult))) + wxT("\n"),
+                                   true);
                 }
 
                 return (wxLuaConsole::HasConsole()); // will exit app when console is closed

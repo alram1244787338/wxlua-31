@@ -24,6 +24,7 @@ WXLUA_TARGET_LIBNAME = lib$(WXLUADEBUGGER_LIB)
 HEADERS = \
 	wxldserv.h \
 	wxldtarg.h \
+	wxldebuggeeaddr.h \
 	wxlsock.h \
 	wxluadebuggerdefs.h
 

@@ -494,6 +494,7 @@ install(FILES
 install(FILES
         ${wxLua_ROOT_DIR}/modules/wxlua/debugger/wxldserv.h
         ${wxLua_ROOT_DIR}/modules/wxlua/debugger/wxldtarg.h
+        ${wxLua_ROOT_DIR}/modules/wxlua/debugger/wxldebuggeeaddr.h
         ${wxLua_ROOT_DIR}/modules/wxlua/debugger/wxlsock.h
         ${wxLua_ROOT_DIR}/modules/wxlua/debugger/wxluadebugger_bind.h
         ${wxLua_ROOT_DIR}/modules/wxlua/debugger/wxluadebuggerdefs.h
