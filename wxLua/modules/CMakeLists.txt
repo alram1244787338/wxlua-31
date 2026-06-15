@@ -66,11 +66,13 @@ elseif ("${CMAKE_GENERATOR}" MATCHES "MinGW Makefiles")
 elseif (APPLE)
     # Lua 5.1 Makefile : $(MAKE) all MYCFLAGS="-DLUA_USE_LINUX" MYLIBS="-lreadline"
     # Lua 5.2 Makefile : $(MAKE) $(ALL) SYSCFLAGS="-DLUA_USE_MACOSX" SYSLIBS="-lreadline"
+    # Lua 5.3 Makefile : $(MAKE) $(ALL) SYSCFLAGS="-DLUA_USE_MACOSX" SYSLIBS="-lreadline"
+    # Lua 5.4 Makefile : $(MAKE) $(ALL) SYSCFLAGS="-DLUA_USE_MACOSX" SYSLIBS="-lreadline"
 
-    if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-        add_definitions( -DLUA_USE_MACOSX ) # is the same as LUA_USE_LINUX in 5.2.2 (at least)
+    if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
+        add_definitions( -DLUA_USE_LINUX ) # 5.1 had no LUA_USE_MACOSX target
     else()
-        add_definitions( -DLUA_USE_LINUX ) # adds readline so which make the lua exe a little nicer.
+        add_definitions( -DLUA_USE_MACOSX ) # 5.2+ use LUA_USE_MACOSX
     endif()
 
     set(LUA_LINK_LIBRARIES m readline)
@@ -80,6 +82,8 @@ else () # UNIX
     # Lua 5.2 Makefile : $(MAKE) $(ALL) SYSCFLAGS="-DLUA_USE_LINUX" SYSLIBS="-Wl,-E -ldl -lreadline"
     #                    CFLAGS= -O2 -Wall -DLUA_COMPAT_ALL $(SYSCFLAGS) $(MYCFLAGS)
     #                    LDFLAGS= $(SYSLDFLAGS) $(MYLDFLAGS)
+    # Lua 5.3 Makefile : $(MAKE) $(ALL) SYSCFLAGS="-DLUA_USE_LINUX" SYSLIBS="-Wl,-E -ldl"
+    # Lua 5.4 Makefile : $(MAKE) $(ALL) SYSCFLAGS="-DLUA_USE_LINUX" SYSLIBS="-Wl,-E -ldl"
 
     add_definitions( -DLUA_USE_LINUX )
     set(LUA_LINK_LIBRARIES m dl readline history ncurses)
@@ -154,6 +158,75 @@ set( LuaLib_ADD_LIBRARY_FULL_FILES_52
         src/loadlib.c
         src/linit.c )
 
+set( LuaLib_ADD_LIBRARY_FULL_FILES_53
+        src/lapi.c
+        src/lcode.c
+        src/lctype.c
+        src/ldebug.c
+        src/ldo.c
+        src/ldump.c
+        src/lfunc.c
+        src/lgc.c
+        src/llex.c
+        src/lmem.c
+        src/lobject.c
+        src/lopcodes.c
+        src/lparser.c
+        src/lstate.c
+        src/lstring.c
+        src/ltable.c
+        src/ltm.c
+        src/lundump.c
+        src/lvm.c
+        src/lzio.c
+        src/lauxlib.c
+        src/lbaselib.c
+        src/lbitlib.c
+        src/lcorolib.c
+        src/ldblib.c
+        src/liolib.c
+        src/lmathlib.c
+        src/loslib.c
+        src/ltablib.c
+        src/lstrlib.c
+        src/lutf8lib.c
+        src/loadlib.c
+        src/linit.c )
+
+set( LuaLib_ADD_LIBRARY_FULL_FILES_54
+        src/lapi.c
+        src/lcode.c
+        src/lctype.c
+        src/ldebug.c
+        src/ldo.c
+        src/ldump.c
+        src/lfunc.c
+        src/lgc.c
+        src/llex.c
+        src/lmem.c
+        src/lobject.c
+        src/lopcodes.c
+        src/lparser.c
+        src/lstate.c
+        src/lstring.c
+        src/ltable.c
+        src/ltm.c
+        src/lundump.c
+        src/lvm.c
+        src/lzio.c
+        src/lauxlib.c
+        src/lbaselib.c
+        src/lcorolib.c
+        src/ldblib.c
+        src/liolib.c
+        src/lmathlib.c
+        src/loslib.c
+        src/ltablib.c
+        src/lstrlib.c
+        src/lutf8lib.c
+        src/loadlib.c
+        src/linit.c )
+
 # ---------------------------------------------------------------------------
 
 set(wxLua_LuaLib_NAME       "wxlua_lua${wxLua_LUA_LIBRARY_VERSION_NUM}") # e.g. wxlua_lua52
@@ -197,6 +270,8 @@ endif()
 
 if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
     set( luac_EXTRA_SOURCES "src/print.c" )
+else()
+    set( luac_EXTRA_SOURCES )
 endif()
 
 ADD_EXECUTABLE_FULL( luac ALLOW_MISSING_FILES
@@ -221,7 +296,7 @@ ADD_EXECUTABLE_FULL( lua
     HEADERS
     SOURCES
         src/lua.c
-        "${wxLua_ROOT_DIR}/modules/lua-5.2/lua.rc"
+        "${wxLua_LUA_ROOT_DIR}/lua.rc"
     LINK_LIBRARIES
         LuaLib
         ${LUA_LINK_LIBRARIES}
@@ -277,7 +352,7 @@ else()
         HEADERS
         SOURCES
             src/lua.c
-            "${wxLua_ROOT_DIR}/modules/lua-5.2/lua.rc"
+            "${wxLua_LUA_ROOT_DIR}/lua.rc"
         LINK_LIBRARIES
             LuaLibShared
             ${LUA_LINK_LIBRARIES}
@@ -621,8 +696,14 @@ endfunction (wxLua_Modules_LuaModule_TARGETS)
 if (wxLua_LUA_LIBRARY_USE_BUILTIN)
     if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
         add_subdirectory( lua-5.1 )
-    else()
+    elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
         add_subdirectory( lua-5.2 )
+    elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.3)
+        add_subdirectory( lua-5.3 )
+    elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.4)
+        add_subdirectory( lua-5.4 )
+    else()
+        message(FATAL_ERROR "wxLua_LUA_LIBRARY_VERSION '${wxLua_LUA_LIBRARY_VERSION}' has no matching built-in Lua source directory.")
     endif()
 endif()
 

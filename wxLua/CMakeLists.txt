@@ -148,13 +148,13 @@ if (NOT DEFINED wxLua_LUA_LIBRARY_USE_BUILTIN)
     set(wxLua_LUA_LIBRARY_USE_BUILTIN TRUE)
 endif()
 set(wxLua_LUA_LIBRARY_USE_BUILTIN ${wxLua_LUA_LIBRARY_USE_BUILTIN} CACHE BOOL
-    "Use the built-in Lua 5.1 or 5.2 library, else specify an external or try to find a system Lua library, see wxLua_LUA_INCLUDE_DIR and wxLua_LUA_LIBRARY" FORCE)
+    "Use the built-in Lua 5.1, 5.2, 5.3, or 5.4 library, else specify an external or try to find a system Lua library, see wxLua_LUA_INCLUDE_DIR and wxLua_LUA_LIBRARY" FORCE)
 
 if (NOT DEFINED wxLua_LUA_LIBRARY_VERSION)
     set(wxLua_LUA_LIBRARY_VERSION "5.1")
 endif()
 set(wxLua_LUA_LIBRARY_VERSION ${wxLua_LUA_LIBRARY_VERSION} CACHE STRING
-    "Choose the Lua library version to use, '5.1' or '5.2', see also wxLua_LUA_LIBRARY_USE_BUILTIN" FORCE)
+    "Choose the Lua library version to use: '5.1', '5.2', '5.3', or '5.4'. See also wxLua_LUA_LIBRARY_USE_BUILTIN" FORCE)
 
 if ((NOT "${wxLua_LUA_LIBRARY_VERSION}" STREQUAL "5.1") AND (NOT "${wxLua_LUA_LIBRARY_VERSION}" STREQUAL "5.2") AND (NOT "${wxLua_LUA_LIBRARY_VERSION}" STREQUAL "5.3") AND (NOT "${wxLua_LUA_LIBRARY_VERSION}" STREQUAL "5.4"))
     MESSAGE(FATAL_ERROR "wxLua_LUA_LIBRARY_VERSION may only be set to '5.1' or '5.2' or '5.3' or '5.4'")
@@ -162,16 +162,12 @@ endif()
 
 if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
     set(wxLua_LUA_LIBRARY_VERSION_NUM 51)
-else()
-    if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-        set(wxLua_LUA_LIBRARY_VERSION_NUM 52)
-    else()
-        if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.3)
-            set(wxLua_LUA_LIBRARY_VERSION_NUM 53)
-        else()
-            set(wxLua_LUA_LIBRARY_VERSION_NUM 54)
-        endif()
-    endif()
+elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
+    set(wxLua_LUA_LIBRARY_VERSION_NUM 52)
+elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.3)
+    set(wxLua_LUA_LIBRARY_VERSION_NUM 53)
+elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.4)
+    set(wxLua_LUA_LIBRARY_VERSION_NUM 54)
 endif()
 
 if (NOT DEFINED wxLua_LUA_INCLUDE_DIR)
@@ -201,15 +197,15 @@ if (NOT wxLua_LUA_LIBRARY_USE_BUILTIN)
 
         if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
             FIND_PACKAGE(Lua51)
-        else()
-            if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-                FIND_PACKAGE(Lua52)
-            else()
-                FIND_PACKAGE(Lua53)
-            endif()
+        elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
+            FIND_PACKAGE(Lua52)
+        elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.3)
+            FIND_PACKAGE(Lua53)
+        elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.4)
+            FIND_PACKAGE(Lua54)
         endif()
 
-        if (LUA51_FOUND OR LUA52_FOUND OR LUA53_FOUND)
+        if (LUA51_FOUND OR LUA52_FOUND OR LUA53_FOUND OR LUA54_FOUND)
             set(wxLua_LUA_INCLUDE_DIR ${LUA_INCLUDE_DIR})
             set(wxLua_LUA_LIBRARY     ${LUA_LIBRARY})
         endif()
@@ -242,10 +238,12 @@ else() # Use the built-in Lua library
 
     if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
         set(wxLua_LUA_ROOT_DIR "${wxLua_ROOT_DIR}/modules/lua-5.1")
-    else()
-        if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-            set(wxLua_LUA_ROOT_DIR "${wxLua_ROOT_DIR}/modules/lua-5.2")
-        endif()
+    elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
+        set(wxLua_LUA_ROOT_DIR "${wxLua_ROOT_DIR}/modules/lua-5.2")
+    elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.3)
+        set(wxLua_LUA_ROOT_DIR "${wxLua_ROOT_DIR}/modules/lua-5.3")
+    elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.4)
+        set(wxLua_LUA_ROOT_DIR "${wxLua_ROOT_DIR}/modules/lua-5.4")
     endif()
 
     set(wxLua_LUA_INCLUDE_DIR "${wxLua_LUA_ROOT_DIR}/src")
@@ -311,7 +309,23 @@ SET(WXLUA_APP_INSTALL_FLAGS
 # ===========================================================================
 
 if (WIN32)
-    set(wxLua_proxydlls_to_not_copy "lua51.dll" "lua5.1.dll" "lua52.dll" "lua5.2.dll" "lua53.dll" "lua5.3.dll")
+    # Complete list of all known Lua proxy DLL filenames across all supported versions.
+    set(wxLua_proxydlls_all
+        "lua51.dll" "lua5.1.dll"
+        "lua52.dll" "lua5.2.dll"
+        "lua53.dll" "lua5.3.dll"
+        "lua54.dll" "lua5.4.dll")
+
+    # The proxy DLLs we actually want to keep for the current version.
+    set(wxLua_proxydlls_to_keep
+        "lua${wxLua_LUA_LIBRARY_VERSION_NUM}.dll"
+        "lua${wxLua_LUA_LIBRARY_VERSION}.dll")
+
+    # Compute the cleanup list: all minus the ones we want to keep.
+    set(wxLua_proxydlls_to_not_copy ${wxLua_proxydlls_all})
+    foreach (_keep ${wxLua_proxydlls_to_keep})
+        list(REMOVE_ITEM wxLua_proxydlls_to_not_copy "${_keep}")
+    endforeach()
 
     if (IS_64_BIT)
         message(STATUS "* Not copying the Lua proxydlls since they do not work in the 64-bit build.")
@@ -327,16 +341,6 @@ if (WIN32)
                                                         ${wxLua_ROOT_DIR}/modules/luaproxydll
                                                         ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
                                                         COPYONLY)
-
-            if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
-                set(wxLua_proxydlls_to_not_copy "lua52.dll" "lua5.2.dll" "lua53.dll" "lua5.3.dll")
-            else()
-                if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-                    set(wxLua_proxydlls_to_not_copy "lua51.dll" "lua5.1.dll" "lua53.dll" "lua5.3.dll")
-                else()
-                    set(wxLua_proxydlls_to_not_copy "lua51.dll" "lua5.1.dll" "lua52.dll" "lua5.2.dll")
-                endif()
-            endif()
         endif()
     endif (IS_64_BIT)
 
@@ -507,6 +511,12 @@ install(FILES
         ${wxLua_ROOT_DIR}/apps/wxluafreeze/readme.txt
         ${wxLua_ROOT_DIR}/apps/wxluafreeze/wxluafreeze.lua
         DESTINATION "${WXLUA_SHARE_DIR}apps/wxluafreeze")
+
+# ===========================================================================
+# Validate built-in Lua configuration
+# ===========================================================================
+
+include(build/CMakeLuaVersionValidate.cmake)
 
 # ===========================================================================
 # Setup the CPack distribution
