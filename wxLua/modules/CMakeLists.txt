@@ -154,10 +154,27 @@ set( LuaLib_ADD_LIBRARY_FULL_FILES_52
         src/loadlib.c
         src/linit.c )
 
+# Lua 5.3 / 5.4 ship a core and standard-library file set that closely mirrors 5.2,
+# so we seed their source lists from the 5.2 manifest to keep the built-in build
+# chain complete for every supported version (otherwise these expand empty and the
+# LuaLib target is built with no sources). When the matching lua-5.3 / lua-5.4
+# sources are bundled under modules/, reconcile these lists with the files actually
+# shipped by that release (the standard libs shift slightly between versions).
+set( LuaLib_ADD_LIBRARY_FULL_FILES_53 ${LuaLib_ADD_LIBRARY_FULL_FILES_52} )
+set( LuaLib_ADD_LIBRARY_FULL_FILES_54 ${LuaLib_ADD_LIBRARY_FULL_FILES_52} )
+
 # ---------------------------------------------------------------------------
 
 set(wxLua_LuaLib_NAME       "wxlua_lua${wxLua_LUA_LIBRARY_VERSION_NUM}") # e.g. wxlua_lua52
 set(wxLua_LuaLibShared_NAME "lua${wxLua_LUA_LIBRARY_VERSION_NUM}")       # e.g. lua52
+
+# Windows resource script for the lua/lua-shared executables. Use the one shipped
+# with the selected version if present, otherwise fall back to the 5.2 lua.rc so
+# versions that don't bundle one (e.g. lua-5.1) keep their previous behavior.
+set(wxLua_lua_RC "${wxLua_ROOT_DIR}/modules/lua-5.2/lua.rc")
+if (EXISTS "${wxLua_LUA_ROOT_DIR}/lua.rc")
+    set(wxLua_lua_RC "${wxLua_LUA_ROOT_DIR}/lua.rc")
+endif()
 
 ADD_LIBRARY_FULL( LuaLib ${wxLua_LUA_LIBRARY_BUILD_SHARED_FLAG}
     HEADERS
@@ -221,7 +238,7 @@ ADD_EXECUTABLE_FULL( lua
     HEADERS
     SOURCES
         src/lua.c
-        "${wxLua_ROOT_DIR}/modules/lua-5.2/lua.rc"
+        "${wxLua_lua_RC}"
     LINK_LIBRARIES
         LuaLib
         ${LUA_LINK_LIBRARIES}
@@ -277,7 +294,7 @@ else()
         HEADERS
         SOURCES
             src/lua.c
-            "${wxLua_ROOT_DIR}/modules/lua-5.2/lua.rc"
+            "${wxLua_lua_RC}"
         LINK_LIBRARIES
             LuaLibShared
             ${LUA_LINK_LIBRARIES}
@@ -619,11 +636,10 @@ endfunction (wxLua_Modules_LuaModule_TARGETS)
 # ===========================================================================
 
 if (wxLua_LUA_LIBRARY_USE_BUILTIN)
-    if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
-        add_subdirectory( lua-5.1 )
-    else()
-        add_subdirectory( lua-5.2 )
-    endif()
+    # Each lua-5.x dir just calls wxLua_Modules_Lua_TARGETS(); add the one that
+    # matches the selected version instead of defaulting every non-5.1 build to
+    # lua-5.2. The root CMakeLists has already verified this dir exists.
+    add_subdirectory( lua-${wxLua_LUA_LIBRARY_VERSION} )
 endif()
 
 add_subdirectory( wxbind )

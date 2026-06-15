@@ -148,31 +148,22 @@ if (NOT DEFINED wxLua_LUA_LIBRARY_USE_BUILTIN)
     set(wxLua_LUA_LIBRARY_USE_BUILTIN TRUE)
 endif()
 set(wxLua_LUA_LIBRARY_USE_BUILTIN ${wxLua_LUA_LIBRARY_USE_BUILTIN} CACHE BOOL
-    "Use the built-in Lua 5.1 or 5.2 library, else specify an external or try to find a system Lua library, see wxLua_LUA_INCLUDE_DIR and wxLua_LUA_LIBRARY" FORCE)
+    "Use the built-in Lua 5.1, 5.2, 5.3 or 5.4 library, else specify an external or try to find a system Lua library, see wxLua_LUA_INCLUDE_DIR and wxLua_LUA_LIBRARY" FORCE)
 
 if (NOT DEFINED wxLua_LUA_LIBRARY_VERSION)
     set(wxLua_LUA_LIBRARY_VERSION "5.1")
 endif()
 set(wxLua_LUA_LIBRARY_VERSION ${wxLua_LUA_LIBRARY_VERSION} CACHE STRING
-    "Choose the Lua library version to use, '5.1' or '5.2', see also wxLua_LUA_LIBRARY_USE_BUILTIN" FORCE)
+    "Choose the Lua library version to use, '5.1', '5.2', '5.3' or '5.4', see also wxLua_LUA_LIBRARY_USE_BUILTIN" FORCE)
 
 if ((NOT "${wxLua_LUA_LIBRARY_VERSION}" STREQUAL "5.1") AND (NOT "${wxLua_LUA_LIBRARY_VERSION}" STREQUAL "5.2") AND (NOT "${wxLua_LUA_LIBRARY_VERSION}" STREQUAL "5.3") AND (NOT "${wxLua_LUA_LIBRARY_VERSION}" STREQUAL "5.4"))
     MESSAGE(FATAL_ERROR "wxLua_LUA_LIBRARY_VERSION may only be set to '5.1' or '5.2' or '5.3' or '5.4'")
 endif()
 
-if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
-    set(wxLua_LUA_LIBRARY_VERSION_NUM 51)
-else()
-    if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-        set(wxLua_LUA_LIBRARY_VERSION_NUM 52)
-    else()
-        if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.3)
-            set(wxLua_LUA_LIBRARY_VERSION_NUM 53)
-        else()
-            set(wxLua_LUA_LIBRARY_VERSION_NUM 54)
-        endif()
-    endif()
-endif()
+# Derive the compact version number (e.g. "5.2" -> "52") used in lib/dll names
+# uniformly for every supported version. The value above is already validated to
+# be one of 5.1/5.2/5.3/5.4, so a single substitution keeps all versions in sync.
+string(REPLACE "." "" wxLua_LUA_LIBRARY_VERSION_NUM "${wxLua_LUA_LIBRARY_VERSION}")
 
 if (NOT DEFINED wxLua_LUA_INCLUDE_DIR)
     set(wxLua_LUA_INCLUDE_DIR )
@@ -201,15 +192,15 @@ if (NOT wxLua_LUA_LIBRARY_USE_BUILTIN)
 
         if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
             FIND_PACKAGE(Lua51)
+        elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
+            FIND_PACKAGE(Lua52)
+        elseif (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.3)
+            FIND_PACKAGE(Lua53)
         else()
-            if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-                FIND_PACKAGE(Lua52)
-            else()
-                FIND_PACKAGE(Lua53)
-            endif()
+            FIND_PACKAGE(Lua54)
         endif()
 
-        if (LUA51_FOUND OR LUA52_FOUND OR LUA53_FOUND)
+        if (LUA51_FOUND OR LUA52_FOUND OR LUA53_FOUND OR LUA54_FOUND)
             set(wxLua_LUA_INCLUDE_DIR ${LUA_INCLUDE_DIR})
             set(wxLua_LUA_LIBRARY     ${LUA_LIBRARY})
         endif()
@@ -240,12 +231,23 @@ else() # Use the built-in Lua library
 
     message(STATUS "* wxLua using built-in Lua ${wxLua_LUA_LIBRARY_VERSION} library")
 
-    if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
-        set(wxLua_LUA_ROOT_DIR "${wxLua_ROOT_DIR}/modules/lua-5.1")
-    else()
-        if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-            set(wxLua_LUA_ROOT_DIR "${wxLua_ROOT_DIR}/modules/lua-5.2")
-        endif()
+    # Every supported version maps to its bundled source tree the same way:
+    #   5.1 -> modules/lua-5.1, 5.2 -> modules/lua-5.2,
+    #   5.3 -> modules/lua-5.3, 5.4 -> modules/lua-5.4
+    # Deriving it uniformly avoids the old bug where any non-5.1/5.2 version
+    # fell through to an empty wxLua_LUA_ROOT_DIR (and hence a bogus "/src").
+    set(wxLua_LUA_ROOT_DIR "${wxLua_ROOT_DIR}/modules/lua-${wxLua_LUA_LIBRARY_VERSION}")
+
+    # Fail early and clearly if the requested built-in version isn't bundled,
+    # rather than silently configuring with an empty/non-existent include dir.
+    if (NOT EXISTS "${wxLua_LUA_ROOT_DIR}/src")
+        message(FATAL_ERROR
+            "wxLua was asked to use the built-in Lua ${wxLua_LUA_LIBRARY_VERSION} library "
+            "(wxLua_LUA_LIBRARY_USE_BUILTIN=TRUE), but its sources are not bundled at "
+            "'${wxLua_LUA_ROOT_DIR}/src'.\n"
+            "Either add the Lua ${wxLua_LUA_LIBRARY_VERSION} sources there, select a bundled "
+            "version with wxLua_LUA_LIBRARY_VERSION, or set wxLua_LUA_LIBRARY_USE_BUILTIN=FALSE "
+            "and point wxLua_LUA_INCLUDE_DIR / wxLua_LUA_LIBRARY at an external Lua library.")
     endif()
 
     set(wxLua_LUA_INCLUDE_DIR "${wxLua_LUA_ROOT_DIR}/src")
@@ -311,33 +313,42 @@ SET(WXLUA_APP_INSTALL_FLAGS
 # ===========================================================================
 
 if (WIN32)
-    set(wxLua_proxydlls_to_not_copy "lua51.dll" "lua5.1.dll" "lua52.dll" "lua5.2.dll" "lua53.dll" "lua5.3.dll")
+    # Every Lua proxydll basename we manage, for all supported versions, in both the
+    # "luaXY.dll" and "luaX.Y.dll" naming forms. Derived from the version list so adding
+    # a version only means extending wxLua_LUA_PROXYDLL_VERSIONS in one place.
+    set(wxLua_LUA_PROXYDLL_VERSIONS "5.1" "5.2" "5.3" "5.4")
+    set(wxLua_all_proxydlls)
+    foreach (v ${wxLua_LUA_PROXYDLL_VERSIONS})
+        string(REPLACE "." "" vnum "${v}")
+        list(APPEND wxLua_all_proxydlls "lua${vnum}.dll" "lua${v}.dll")
+    endforeach()
+
+    # Default: copy nothing and clean up *every* managed proxydll. This covers the
+    # 64-bit, external-Lua and shared-build cases, and guarantees a proxydll left over
+    # from a previous configure (different version or static<->shared) cannot linger.
+    set(wxLua_proxydlls_to_copy)
+    set(wxLua_proxydlls_to_not_copy ${wxLua_all_proxydlls})
 
     if (IS_64_BIT)
         message(STATUS "* Not copying the Lua proxydlls since they do not work in the 64-bit build.")
-    else()
-        if (wxLua_LUA_LIBRARY_USE_BUILTIN AND NOT wxLua_LUA_LIBRARY_BUILD_SHARED)
-            # In msw these are the shared lua.dlls we'll use.
-            # The LuaLibShared is built into bin/Debug/shared/* so it won't conflict.
-            CONFIGURE_FILE_TO_BUILD_CONFIGURATION_DIRS( lua${wxLua_LUA_LIBRARY_VERSION_NUM}.dll
-                                                        ${wxLua_ROOT_DIR}/modules/luaproxydll
-                                                        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
-                                                        COPYONLY)
-            CONFIGURE_FILE_TO_BUILD_CONFIGURATION_DIRS( lua${wxLua_LUA_LIBRARY_VERSION}.dll
-                                                        ${wxLua_ROOT_DIR}/modules/luaproxydll
-                                                        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
-                                                        COPYONLY)
+    elseif (wxLua_LUA_LIBRARY_USE_BUILTIN AND NOT wxLua_LUA_LIBRARY_BUILD_SHARED)
+        # In msw these are the shared lua.dlls we'll use, for the selected version only.
+        # The LuaLibShared is built into bin/Debug/shared/* so it won't conflict.
+        set(wxLua_proxydlls_to_copy
+            "lua${wxLua_LUA_LIBRARY_VERSION_NUM}.dll"
+            "lua${wxLua_LUA_LIBRARY_VERSION}.dll")
 
-            if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.1)
-                set(wxLua_proxydlls_to_not_copy "lua52.dll" "lua5.2.dll" "lua53.dll" "lua5.3.dll")
-            else()
-                if (${wxLua_LUA_LIBRARY_VERSION} VERSION_EQUAL 5.2)
-                    set(wxLua_proxydlls_to_not_copy "lua51.dll" "lua5.1.dll" "lua53.dll" "lua5.3.dll")
-                else()
-                    set(wxLua_proxydlls_to_not_copy "lua51.dll" "lua5.1.dll" "lua52.dll" "lua5.2.dll")
-                endif()
-            endif()
-        endif()
+        # Keep only the selected version's pair; every other managed proxydll is cleaned
+        # up so switching versions never leaves the wrong lua*.dll in the runtime dir.
+        set(wxLua_proxydlls_to_not_copy ${wxLua_all_proxydlls})
+        list(REMOVE_ITEM wxLua_proxydlls_to_not_copy ${wxLua_proxydlls_to_copy})
+
+        foreach (f ${wxLua_proxydlls_to_copy})
+            CONFIGURE_FILE_TO_BUILD_CONFIGURATION_DIRS( ${f}
+                                                        ${wxLua_ROOT_DIR}/modules/luaproxydll
+                                                        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+                                                        COPYONLY)
+        endforeach()
     endif (IS_64_BIT)
 
     # Cleanup if they accidently configured with one version or shared/static then switched.
