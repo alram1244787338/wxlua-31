@@ -144,6 +144,27 @@ endfunction (wxLua_Apps_wxLuaFreeze_TARGETS)
 
 # ===========================================================================
 
+function (wxLua_Tests_testDebuggeeArg_TARGETS)
+
+ADD_EXECUTABLE_FULL( wxLua_test_debuggee_arg
+    HEADERS
+    SOURCES
+        "${wxLua_ROOT_DIR}/tests/test_debuggee_arg.cpp"
+    LINK_LIBRARIES
+        wxLuaDebuggerLib
+        wxLuaDebugLib
+        wxLuaLib
+        LuaLib
+        ${wxWidgets_LIBRARIES}
+    PROPERTIES FOLDER "wxLua/tests"
+    PROPERTIES OUTPUT_NAME test_debuggee_arg)
+
+endfunction (wxLua_Tests_testDebuggeeArg_TARGETS)
+
+# ===========================================================================
+
 add_subdirectory( wxlua )
 add_subdirectory( wxluacan )
 add_subdirectory( wxluafreeze )
+
+add_subdirectory( ../tests ${CMAKE_CURRENT_BINARY_DIR}/../tests )

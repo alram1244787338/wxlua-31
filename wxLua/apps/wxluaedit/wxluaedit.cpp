@@ -201,31 +201,30 @@ bool wxLuaEditorApp::OnInit()
                 // Note: wxLuaDebuggerServer::StartClient() runs
                 //       wxExecute(m_programName -d[host]:[port], ...)
 
-                wxString serverName(debugString.BeforeFirst(wxT(':')));
+                wxString serverName;
+                int      portNumber = 0;
+                wxString parseErr   = wxLuaParseDebuggeeArg(debugString, serverName, portNumber);
 
-                if (serverName.IsEmpty())
+                if (!parseErr.IsEmpty())
                 {
-                    DisplayMessage(_("The wxLua debugger server host name is empty : wxLua -d[host]:[port]\n"), true);
+                    DisplayMessage(parseErr + wxT("\n"), true);
                 }
                 else
                 {
-                    long portNumber = 0;
-                    if (debugString.AfterFirst(wxT(':')).ToLong(&portNumber))
-                    {
-                        m_wxlState = wxLuaState(this, ID_WXLUASTATE_DEBUG);
-                        if (!m_wxlState.Ok())
-                            return false;
+                    m_wxlState = wxLuaState(this, ID_WXLUASTATE_DEBUG);
+                    if (!m_wxlState.Ok())
+                        return false;
 
-                        m_pDebugTarget = new wxLuaDebugTarget(m_wxlState, serverName, (int)portNumber);
-                        if (m_pDebugTarget != NULL)
-                        {
-                            bool ok =  m_pDebugTarget->Run();
-                            return ok;
-                        }
-                        else
-                            DisplayMessage(_("The wxLua debug target cannot start.\n"), true);
+                    m_pDebugTarget = new wxLuaDebugTarget(m_wxlState, serverName, portNumber);
+                    if (m_pDebugTarget != NULL)
+                    {
+                        bool ok = m_pDebugTarget->Run();
+                        return ok;
                     }
+                    else
+                        DisplayMessage(_("The wxLua debug target cannot start.\n"), true);
                 }
+
                 return false;
             }
 

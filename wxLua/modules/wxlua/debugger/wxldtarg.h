@@ -16,6 +16,23 @@
 #include "wxlua/debugger/wxlsock.h"
 
 // ----------------------------------------------------------------------------
+// wxLuaParseDebuggeeArg - Parse the -d[host]:[port] debuggee argument
+// ----------------------------------------------------------------------------
+
+/// Parse the value of a -d / --debuggee command-line option into host and port.
+/// The expected format is "host:port", where host is a non-empty hostname or
+/// IP address (IPv6 literal must be enclosed in brackets, e.g. [::1]) and
+/// port is a decimal integer in the range 1-65535.
+///
+/// On success returns an empty string and sets outHost / outPort.
+/// On failure returns a human-readable error message describing what is wrong
+/// (missing separator, empty host, invalid port, etc.) and does not modify
+/// the output parameters.
+WXDLLIMPEXP_WXLUADEBUGGER
+wxString wxLuaParseDebuggeeArg(const wxString& debugString,
+                               wxString& outHost, int& outPort);
+
+// ----------------------------------------------------------------------------
 // wxLuaDebugTarget - a C++ socket target that the wxLuaDebuggerServer run in Lua
 //                    communicates with. Handles the Debugger/Debuggee IO
 // ----------------------------------------------------------------------------

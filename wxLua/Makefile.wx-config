@@ -11,7 +11,7 @@ include build/Makefile_wx-config.in
 #----------------------------------------------------------------------------
 
 # Always try to build all targets, let the other Makefiles do dep checking
-.PHONY: all clean lua wxlua wxlua_debug wxlua_debugger wxbind luamodule wxlua_app wxluacan_app wxluafreeze_app wxluaedit_app
+.PHONY: all clean lua wxlua wxlua_debug wxlua_debugger wxbind luamodule wxlua_app wxluacan_app wxluafreeze_app wxluaedit_app test_debuggee_arg
 
 #----------------------------------------------------------------------------
 # Build everything
@@ -54,6 +54,9 @@ wxluafreeze_app:
 wxluaedit_app:
 	@(cd apps/wxluaedit && $(MAKE))
 
+test_debuggee_arg:
+	@(cd tests && $(MAKE))
+
 #----------------------------------------------------------------------------
 
 clean:
@@ -67,4 +70,5 @@ clean:
 	@(cd apps/wxluacan           && $(MAKE) clean)
 	@(cd apps/wxluafreeze        && $(MAKE) clean)
 	@(cd apps/wxluaedit          && $(MAKE) clean)
+	@(cd tests                   && $(MAKE) clean)
 

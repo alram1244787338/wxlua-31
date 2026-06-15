@@ -26,6 +26,77 @@
 #define WXLUASOCKET_CONNECT_TIMEOUT 200       // 20 seconds
 
 // ----------------------------------------------------------------------------
+// wxLuaParseDebuggeeArg - shared parser for the -d[host]:[port] option
+// ----------------------------------------------------------------------------
+
+wxString wxLuaParseDebuggeeArg(const wxString& debugString,
+                               wxString& outHost, int& outPort)
+{
+    // The value must contain at least one colon separating host and port.
+    // We split on the *last* colon so that IPv6 literals written in the
+    // conventional bracket notation (e.g. "[::1]:1234") are handled correctly.
+    int lastColon = debugString.Find(wxT(':'), true /* from end */);
+    if (lastColon == wxNOT_FOUND)
+    {
+        return wxString::Format(
+            _("Invalid debuggee argument '%s': expected format host:port "
+              "(missing ':' separator)."),
+            debugString.c_str());
+    }
+
+    wxString hostPart = debugString.Left(lastColon);
+    wxString portPart = debugString.Mid(lastColon + 1);
+
+    // --- validate host ---
+    if (hostPart.IsEmpty())
+    {
+        return wxString::Format(
+            _("Invalid debuggee argument '%s': host name is empty. "
+              "Expected format host:port."),
+            debugString.c_str());
+    }
+
+    // --- validate port ---
+    if (portPart.IsEmpty())
+    {
+        return wxString::Format(
+            _("Invalid debuggee argument '%s': port is empty. "
+              "Expected format host:port."),
+            debugString.c_str());
+    }
+
+    // Reject leading sign characters explicitly — ToLong() would happily
+    // accept "+1234" or "-1234", but a port should be a plain unsigned
+    // decimal number.
+    wxChar firstCh = portPart[0];
+    if (firstCh == wxT('+') || firstCh == wxT('-'))
+    {
+        return wxString::Format(
+            _("Invalid debuggee argument '%s': port '%s' is not a valid number."),
+            debugString.c_str(), portPart.c_str());
+    }
+
+    long portNumber = 0;
+    if (!portPart.ToLong(&portNumber))
+    {
+        return wxString::Format(
+            _("Invalid debuggee argument '%s': port '%s' is not a valid number."),
+            debugString.c_str(), portPart.c_str());
+    }
+
+    if (portNumber < 1 || portNumber > 65535)
+    {
+        return wxString::Format(
+            _("Invalid debuggee argument '%s': port %ld is out of range (1-65535)."),
+            debugString.c_str(), portNumber);
+    }
+
+    outHost = hostPart;
+    outPort = (int)portNumber;
+    return wxString(); // success: empty error message
+}
+
+// ----------------------------------------------------------------------------
 // wxLuaDebugTarget::LuaThread
 // ----------------------------------------------------------------------------
 

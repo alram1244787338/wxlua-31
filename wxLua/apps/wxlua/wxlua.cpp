@@ -247,29 +247,25 @@ bool wxLuaStandaloneApp::OnInit()
                 // Note: wxLuaDebuggerServer::StartClient() runs
                 //       wxExecute(m_programName -d[host]:[port], ...)
 
-                wxString serverName(debugString.BeforeFirst(wxT(':')));
+                wxString serverName;
+                int      portNumber = 0;
+                wxString parseErr   = wxLuaParseDebuggeeArg(debugString, serverName, portNumber);
 
-                if (serverName.IsEmpty())
+                if (!parseErr.IsEmpty())
                 {
-                    DisplayMessage(_("The wxLua debugger server host name is empty : wxLua -d[host]:[port]\n"), true);
+                    DisplayMessage(parseErr + wxT("\n"), true);
                 }
                 else
                 {
-                    long portNumber = 0;
-                    if (debugString.AfterFirst(wxT(':')).ToLong(&portNumber))
+                    m_wxlDebugTarget = new wxLuaDebugTarget(m_wxlState, serverName, portNumber);
+                    if (m_wxlDebugTarget != NULL)
                     {
-                        m_wxlDebugTarget = new wxLuaDebugTarget(m_wxlState, serverName, (int)portNumber);
-                        if (m_wxlDebugTarget != NULL)
-                        {
-                            bool ok = m_wxlDebugTarget->Run();
-                            //wxSafeShowMessage(wxT("Target"), wxString::Format(wxT("PID %ld TIME %s ok %d"), (long)wxGetProcessId(), wxT(__TIME__), int(ok)));
-                            return ok;
-                        }
-                        else
-                            DisplayMessage(_("The wxLua debug target cannot start.\n"), true);
+                        bool ok = m_wxlDebugTarget->Run();
+                        //wxSafeShowMessage(wxT("Target"), wxString::Format(wxT("PID %ld TIME %s ok %d"), (long)wxGetProcessId(), wxT(__TIME__), int(ok)));
+                        return ok;
                     }
                     else
-                        DisplayMessage(_("The wxLua debugger server port is not a number : wxLua -d[host]:[port]\n"), true);
+                        DisplayMessage(_("The wxLua debug target cannot start.\n"), true);
                 }
 
                 return (wxLuaConsole::HasConsole()); // will exit app when console is closed
