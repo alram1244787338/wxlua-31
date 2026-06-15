@@ -1894,6 +1894,45 @@ function MakeDebugFileName(editor, filePath)
     return filePath
 end
 
+-- Normalize a file name reported by the debugger (or held for a document) into
+-- a single canonical form, so the same file is recognized no matter how it is
+-- spelled. It collapses: a leading '@' (Lua's marker for file chunk names),
+-- relative vs. absolute paths, '.'/'..' segments, duplicate separators, and
+-- Windows/Cygwin '\' vs. '/' separators. Relative paths are resolved against
+-- the current working directory so one file is never treated as two paths.
+function NormalizeDebugFileName(fileName)
+    if (not fileName) or (string.len(fileName) == 0) then
+        return ""
+    end
+    -- Lua prefixes chunk names that come from a file with '@'; drop it.
+    if string.sub(fileName, 1, 1) == "@" then
+        fileName = string.sub(fileName, 2, -1)
+    end
+    -- Unify separators up front so wxFileName parses mixed paths consistently.
+    fileName = string.gsub(fileName, "\\", "/")
+    local fn = wx.wxFileName(fileName)
+    -- Resolve '.'/'..', drop duplicate separators, expand a leading '~', and
+    -- make relative paths absolute against the current working directory.
+    fn:Normalize(wx.wxPATH_NORM_DOTS + wx.wxPATH_NORM_ABSOLUTE + wx.wxPATH_NORM_TILDE)
+    -- Compare on a single separator style regardless of platform.
+    return (string.gsub(fn:GetFullPath(), "\\", "/"))
+end
+
+-- Find the already-open document whose file matches the debugger event's file
+-- name, comparing on the normalized canonical path. Returns the matching
+-- document table and the normalized name, or nil plus the normalized name when
+-- no open document matches (so the caller can decide whether to load it).
+function FindOpenDocumentForDebugFile(openDocs, eventFileName)
+    local wantedName = NormalizeDebugFileName(eventFileName)
+    for id, document in pairs(openDocs) do
+        local docName = NormalizeDebugFileName(MakeDebugFileName(document.editor, document.filePath))
+        if string.upper(docName) == string.upper(wantedName) then
+            return document, wantedName
+        end
+    end
+    return nil, wantedName
+end
+
 function ToggleDebugMarker(editor, line)
     local markers = editor:MarkerGet(line)
     if markers >= CURRENT_LINE_MARKER_VALUE then
@@ -2126,13 +2165,15 @@ function CreateDebuggerServer()
         end)
 
     local function DebuggerIgnoreFile(fileName)
-        local ignoreFlag = false
+        local wantedName = NormalizeDebugFileName(fileName)
         for idx, ignoreFile in pairs(ignoredFilesList) do
-            if string.upper(ignoreFile) == string.upper(fileName) then
-                ignoreFlag = true
+            -- Compare on the canonical path so the same file in a different
+            -- spelling isn't prompted for (and re-ignored) more than once.
+            if string.upper(NormalizeDebugFileName(ignoreFile)) == string.upper(wantedName) then
+                return true
             end
         end
-        return ignoreFlag
+        return false
     end
 
     debuggerServer:Connect(wxlua.wxEVT_WXLUA_DEBUGGER_BREAK,
@@ -2141,55 +2182,51 @@ function CreateDebuggerServer()
             local line = event:GetLineNumber()
             local eventFileName = event:GetFileName()
 
-            if string.sub(eventFileName, 1, 1) == '@' then -- FIXME what is this?
-                eventFileName = string.sub(eventFileName, 2, -1)
-                if wx.wxIsAbsolutePath(eventFileName) == false then
-                    eventFileName = wx.wxGetCwd().."/"..eventFileName
-                end
-            end
-            if wx.__WXMSW__ then
-                eventFileName = wx.wxUnix2DosFilename(eventFileName)
-            end
+            -- Resolve the reported file once into its canonical form and try to
+            -- match an already-open document first, so we don't pop up a file
+            -- chooser for a file the user already has open (just spelled with a
+            -- different prefix, separators, or relative/absolute form).
+            local document, normFileName =
+                FindOpenDocumentForDebugFile(openDocuments, eventFileName)
             local fileFound = false
-            DisplayOutput("At Breakpoint line: "..tostring(line).." file: "..eventFileName.."\n")
-            for id, document in pairs(openDocuments) do
-                local editor   = document.editor
-                local filePath = MakeDebugFileName(editor, document.filePath)
-                -- for running in cygwin, use same type of separators
-                filePath = string.gsub(filePath, "\\", "/")
-                local eventFileName_ = string.gsub(eventFileName, "\\", "/")
-                if string.upper(filePath) == string.upper(eventFileName_) then
-                    local selection = document.index
-                    notebook:SetSelection(selection)
-                    SetEditorSelection(selection)
-                    editor:MarkerAdd(line, CURRENT_LINE_MARKER)
-                    editor:EnsureVisibleEnforcePolicy(line)
-                    fileFound = true
-                    break
-                end
-            end
-            -- if don't ignore file and its not in the notebook, ask to load
-            if not DebuggerIgnoreFile(eventFileName) then
-                if not fileFound then
-                    local fileDialog = wx.wxFileDialog(frame,
-                                                       "Select file for debugging",
-                                                       "",
-                                                       eventFileName,
-                                                       "Lua files (*.lua)|*.lua|Text files (*.txt)|*.txt|All files (*)|*",
-                                                       wx.wxFD_OPEN + wx.wxFD_FILE_MUST_EXIST)
-                    if fileDialog:ShowModal() == wx.wxID_OK then
-                        local editor = LoadFile(fileDialog:GetPath(), nil, true)
-                        if editor then
-                            editor:MarkerAdd(line, CURRENT_LINE_MARKER)
-                            editor:EnsureVisibleEnforcePolicy(line)
-                            editor:SetReadOnly(true)
-                            fileFound = true
-                        end
+            DisplayOutput("At Breakpoint line: "..tostring(line)..
+                          " file: "..eventFileName.."\n")
+
+            if document then
+                local selection = document.index
+                notebook:SetSelection(selection)
+                SetEditorSelection(selection)
+                document.editor:MarkerAdd(line, CURRENT_LINE_MARKER)
+                document.editor:EnsureVisibleEnforcePolicy(line)
+                fileFound = true
+            elseif not DebuggerIgnoreFile(normFileName) then
+                -- Not open and not ignored: offer to load it from disk.
+                local fileDialog = wx.wxFileDialog(frame,
+                                                   "Select file for debugging",
+                                                   "",
+                                                   eventFileName,
+                                                   "Lua files (*.lua)|*.lua|Text files (*.txt)|*.txt|All files (*)|*",
+                                                   wx.wxFD_OPEN + wx.wxFD_FILE_MUST_EXIST)
+                if fileDialog:ShowModal() == wx.wxID_OK then
+                    local editor = LoadFile(fileDialog:GetPath(), nil, true)
+                    if editor then
+                        editor:MarkerAdd(line, CURRENT_LINE_MARKER)
+                        editor:EnsureVisibleEnforcePolicy(line)
+                        editor:SetReadOnly(true)
+                        fileFound = true
                     end
-                    fileDialog:Destroy()
                 end
-                if not fileFound then -- they canceled opening the file
-                    table.insert(ignoredFilesList, eventFileName)
+                fileDialog:Destroy()
+
+                if not fileFound then
+                    -- The user canceled or the file could not be opened. Ignore
+                    -- this file for the rest of the session so we stop prompting
+                    -- on every break, and say so plainly instead of looking like
+                    -- the debugger itself failed.
+                    table.insert(ignoredFilesList, normFileName)
+                    DisplayOutput("Could not locate \""..eventFileName..
+                                  "\" for debugging; ignoring it for the rest "..
+                                  "of this session and continuing.\n")
                 end
             end
 
