@@ -1894,6 +1894,96 @@ function MakeDebugFileName(editor, filePath)
     return filePath
 end
 
+-- Normalize a file path for reliable debug-breakpoint matching.
+-- Handles: leading '@' prefix from Lua source strings, mixed Windows/Cygwin
+-- separators, relative paths, ".." / "." components, trailing separators,
+-- and case differences on case-insensitive filesystems.
+-- Returns a lowercased, forward-slash-only absolute path string, or nil if
+-- the input is empty / synthetic (untitled documents).
+function NormalizeDebugFilePath(path)
+    if not path or path == "" then return nil end
+
+    -- 1. Strip any number of leading '@' characters (Lua debug.getinfo prefix)
+    local stripped = path:match("^@*(.*)$")
+    if stripped == "" then return nil end
+
+    -- 2. Unify separators: backslash -> forward slash
+    stripped = string.gsub(stripped, "\\", "/")
+
+    -- 3. Handle Cygwin-style /cygdrive/X/ paths -> X:/
+    local cygDrive, cygRest = stripped:match("^/cygdrive/([%a])/(.*)$")
+    if cygDrive then
+        stripped = string.upper(cygDrive) .. ":/" .. cygRest
+    end
+
+    -- 4. Resolve relative paths against the current working directory
+    if wx.wxIsAbsolutePath(stripped) == false then
+        local cwd = wx.wxGetCwd()
+        -- Ensure cwd ends with a forward slash for clean concatenation
+        cwd = string.gsub(cwd, "\\", "/")
+        if cwd:sub(-1) ~= "/" then cwd = cwd .. "/" end
+        stripped = cwd .. stripped
+    end
+
+    -- 5. Use wxFileName to canonicalise (resolve ".." / ".", normalise case,
+    --    collapse redundant separators)
+    local fn = wx.wxFileName(stripped)
+    -- wxPATH_NORM_DOTS   = 2   (resolve . and ..)
+    -- wxPATH_NORM_CASE   = 8   (lowercase on case-insensitive FS)
+    -- wxPATH_NORM_ABSOLUTE = 16 (resolve symlinks to absolute)
+    fn:Normalize(2 + 8 + 16)
+    local full = fn:GetFullPath()
+
+    -- 6. Final uniform pass: lowercase + forward slashes (belt-and-suspenders
+    --    for platforms where wxFileName::Normalize may not lowercase)
+    full = string.gsub(full, "\\", "/")
+    full = string.lower(full)
+
+    -- 7. Strip a single trailing slash (but never strip "C:/" to "C:")
+    if full:len() > 3 and full:sub(-1) == "/" then
+        full = full:sub(1, -2)
+    end
+
+    return full
+end
+
+-- Like NormalizeDebugFilePath but preserves the original case so the result
+-- can be used with OS file APIs (io.open, wxFileDialog default path, etc.)
+-- on case-sensitive filesystems.  Separators are still unified to "/" and
+-- relative paths are still resolved to absolute.
+function NativeDebugFilePath(path)
+    if not path or path == "" then return nil end
+
+    local stripped = path:match("^@*(.*)$")
+    if stripped == "" then return nil end
+
+    stripped = string.gsub(stripped, "\\", "/")
+
+    local cygDrive, cygRest = stripped:match("^/cygdrive/([%a])/(.*)$")
+    if cygDrive then
+        stripped = string.upper(cygDrive) .. ":/" .. cygRest
+    end
+
+    if wx.wxIsAbsolutePath(stripped) == false then
+        local cwd = wx.wxGetCwd()
+        cwd = string.gsub(cwd, "\\", "/")
+        if cwd:sub(-1) ~= "/" then cwd = cwd .. "/" end
+        stripped = cwd .. stripped
+    end
+
+    -- Resolve ".." / "." but preserve case
+    local fn = wx.wxFileName(stripped)
+    fn:Normalize(2 + 16)  -- wxPATH_NORM_DOTS + wxPATH_NORM_ABSOLUTE (no CASE)
+    local full = fn:GetFullPath()
+    full = string.gsub(full, "\\", "/")
+
+    if full:len() > 3 and full:sub(-1) == "/" then
+        full = full:sub(1, -2)
+    end
+
+    return full
+end
+
 function ToggleDebugMarker(editor, line)
     local markers = editor:MarkerGet(line)
     if markers >= CURRENT_LINE_MARKER_VALUE then
@@ -2125,56 +2215,112 @@ function CreateDebuggerServer()
             DestroyDebuggerServer()
         end)
 
+    -- ignoredFilesList stores *normalised* paths so that the same file
+    -- arriving with different path spellings is still recognised.
     local function DebuggerIgnoreFile(fileName)
-        local ignoreFlag = false
+        local norm = NormalizeDebugFilePath(fileName)
+        if not norm then return false end
         for idx, ignoreFile in pairs(ignoredFilesList) do
-            if string.upper(ignoreFile) == string.upper(fileName) then
-                ignoreFlag = true
+            if ignoreFile == norm then
+                return true
             end
         end
-        return ignoreFlag
+        return false
+    end
+
+    -- Locate an already-open document whose normalised path matches.
+    -- Falls back to basename-only matching when exactly one open document
+    -- shares the same filename component.
+    local function FindOpenDocumentByPath(eventNormPath)
+        if not eventNormPath then return nil end
+
+        -- Pass 1 – full normalised path comparison
+        for id, document in pairs(openDocuments) do
+            local docPath = MakeDebugFileName(document.editor, document.filePath)
+            local docNorm = NormalizeDebugFilePath(docPath)
+            if docNorm and docNorm == eventNormPath then
+                return document
+            end
+        end
+
+        -- Pass 2 – basename fallback: match when the trailing filename
+        -- component is identical and only one document has that name.
+        local eventBaseName = eventNormPath:match("[^/]*$") or ""
+        if eventBaseName ~= "" then
+            local candidates = {}
+            for id, document in pairs(openDocuments) do
+                local docNorm = NormalizeDebugFilePath(
+                    MakeDebugFileName(document.editor, document.filePath))
+                if docNorm then
+                    local docBase = docNorm:match("[^/]*$") or ""
+                    if docBase == eventBaseName then
+                        table.insert(candidates, document)
+                    end
+                end
+            end
+            if #candidates == 1 then
+                return candidates[1]
+            end
+        end
+
+        return nil
     end
 
     debuggerServer:Connect(wxlua.wxEVT_WXLUA_DEBUGGER_BREAK,
         function (event)
             if exitingProgram then return end
             local line = event:GetLineNumber()
-            local eventFileName = event:GetFileName()
+            local rawFileName = event:GetFileName()
 
-            if string.sub(eventFileName, 1, 1) == '@' then -- FIXME what is this?
-                eventFileName = string.sub(eventFileName, 2, -1)
-                if wx.wxIsAbsolutePath(eventFileName) == false then
-                    eventFileName = wx.wxGetCwd().."/"..eventFileName
-                end
-            end
-            if wx.__WXMSW__ then
-                eventFileName = wx.wxUnix2DosFilename(eventFileName)
-            end
+            -- Normalise the path coming from the debuggee once, up-front.
+            -- eventFileName: lowercased for matching; nativePath: original
+            -- case preserved for disk access and display.
+            local eventFileName = NormalizeDebugFilePath(rawFileName)
+            local nativePath    = NativeDebugFilePath(rawFileName)
+
+            -- Build a human-readable label for log output.  Prefer the
+            -- case-preserving native form but fall back to the raw string
+            -- when the path is synthetic (untitled documents).
+            local displayPath = nativePath or rawFileName or "(unknown)"
+            DisplayOutput("At Breakpoint line: "..tostring(line).." file: "..displayPath.."\n")
+
             local fileFound = false
-            DisplayOutput("At Breakpoint line: "..tostring(line).." file: "..eventFileName.."\n")
-            for id, document in pairs(openDocuments) do
-                local editor   = document.editor
-                local filePath = MakeDebugFileName(editor, document.filePath)
-                -- for running in cygwin, use same type of separators
-                filePath = string.gsub(filePath, "\\", "/")
-                local eventFileName_ = string.gsub(eventFileName, "\\", "/")
-                if string.upper(filePath) == string.upper(eventFileName_) then
-                    local selection = document.index
-                    notebook:SetSelection(selection)
-                    SetEditorSelection(selection)
-                    editor:MarkerAdd(line, CURRENT_LINE_MARKER)
-                    editor:EnsureVisibleEnforcePolicy(line)
-                    fileFound = true
-                    break
-                end
+
+            -- Try to find the file among already-open documents first.
+            local document = FindOpenDocumentByPath(eventFileName)
+            if document then
+                local editor    = document.editor
+                local selection = document.index
+                notebook:SetSelection(selection)
+                SetEditorSelection(selection)
+                editor:MarkerAdd(line, CURRENT_LINE_MARKER)
+                editor:EnsureVisibleEnforcePolicy(line)
+                fileFound = true
             end
-            -- if don't ignore file and its not in the notebook, ask to load
-            if not DebuggerIgnoreFile(eventFileName) then
-                if not fileFound then
+
+            -- If not found and not in the ignore list, ask the user.
+            if not fileFound and not DebuggerIgnoreFile(rawFileName) then
+                -- Try to open the file directly from disk before showing
+                -- a dialog – this covers the common case where the path
+                -- is valid but the file simply wasn't opened yet.
+                local loadedEditor = nil
+                if nativePath then
+                    -- Use the case-preserving native path for io.open,
+                    -- which matters on case-sensitive filesystems.
+                    loadedEditor = LoadFile(nativePath, nil, true)
+                end
+
+                if loadedEditor then
+                    loadedEditor:MarkerAdd(line, CURRENT_LINE_MARKER)
+                    loadedEditor:EnsureVisibleEnforcePolicy(line)
+                    loadedEditor:SetReadOnly(true)
+                    fileFound = true
+                else
+                    -- Last resort: let the user pick the file manually.
                     local fileDialog = wx.wxFileDialog(frame,
                                                        "Select file for debugging",
                                                        "",
-                                                       eventFileName,
+                                                       displayPath,
                                                        "Lua files (*.lua)|*.lua|Text files (*.txt)|*.txt|All files (*)|*",
                                                        wx.wxFD_OPEN + wx.wxFD_FILE_MUST_EXIST)
                     if fileDialog:ShowModal() == wx.wxID_OK then
@@ -2188,8 +2334,13 @@ function CreateDebuggerServer()
                     end
                     fileDialog:Destroy()
                 end
-                if not fileFound then -- they canceled opening the file
-                    table.insert(ignoredFilesList, eventFileName)
+
+                if not fileFound then
+                    -- User cancelled or file couldn't be loaded – remember
+                    -- so we don't keep pestering them for this file.
+                    local ignoreNorm = NormalizeDebugFilePath(rawFileName)
+                    table.insert(ignoredFilesList, ignoreNorm or displayPath)
+                    DisplayOutput("Debug file not found, ignoring: "..displayPath.."\n")
                 end
             end
 
